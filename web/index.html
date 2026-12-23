@@ -1,0 +1,46 @@
+<!doctype html><html lang="zh-CN">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="token" content="__SESSION__">
+<title>幕语 MuYu · 字幕工作台</title><link rel="icon" href="/logo.svg"><link rel="stylesheet" href="/style.css"><script src="/app.js" defer></script></head>
+<body>
+<header>
+  <div class="brand"><img src="/logo.svg" alt="">幕语 <small>MuYu</small></div>
+  <div class="project"><span id="name"></span><span class="badge" id="demo">示例</span><button class="icon" id="more" title="项目与帮助" data-i="more"></button></div>
+  <div class="right imports"><button data-i="movie" id="openMedia">导入音视频</button><button data-i="file" id="openSubs">导入字幕</button><button data-i="download" id="export" class="blue">导出字幕</button></div>
+</header>
+<input type="file" id="media" hidden accept="video/*,audio/*,.mkv,.m4v,.flac,.opus,.avi"><input type="file" id="subtitle" hidden accept=".srt,.vtt,.ass,.ssa,.json">
+<main>
+ <section class="left">
+ <div class="panel player">
+  <div class="toolbar"><h2>预览</h2><div class="right modes"><button data-mode="original">原文</button><button data-mode="bilingual" class="chosen">双语</button><button data-mode="translation">译文</button></div></div>
+  <div id="stage"><video id="video" preload="auto" playsinline></video><div id="audioplace" hidden></div><div class="subs"><div id="line1"></div><div id="line2"></div></div></div>
+  <div class="transport">
+   <button class="icon" id="back" data-i="back" title="上一条"></button>
+   <button class="icon play" id="play" data-i="play" title="播放或暂停（空格）"></button>
+   <button class="icon" id="forward" data-i="forward" title="下一条"></button>
+   <span class="timer"><b id="now"></b> / <span id="duration"></span></span>
+   <div class="right">
+   <select id="rate" title="播放倍速"><option value=".5">0.5×</option><option value=".75">0.75×</option><option value="1" selected>1×</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="2">2×</option></select>
+   <button class="icon" id="sound" title="静音切换" data-i="sound"></button><button class="icon" title="全屏预览" data-i="expand" id="fullscreen"></button></div>
+  </div>
+  <div id="scrub"><canvas id="strip"></canvas><div id="needle"></div><input type="range" id="seek" min="0" max="24000" value="0" step="1" aria-label="定位播放时间"></div>
+  <div id="scale"></div>
+ </div>
+ <div class="panel tools"><h2>字幕工具</h2>
+  <div class="actions"><button id="recognize" data-i="wave">语音识别</button><button id="translate" data-i="translate">AI 翻译</button><button id="proof" data-i="stars">AI 校对</button><button id="qa" data-i="check">字幕检查</button></div>
+ </div>
+ </section>
+ <section class="panel editor">
+  <div class="toolbar"><h2>字幕列表</h2><span id="count" class="badge"></span>
+   <div class="right"><button id="undo" class="icon" title="撤销 (Ctrl+Z)" data-i="undo"></button><button id="redo" class="icon" title="重做 (Ctrl+Y)" data-i="redo"></button>
+   <span class="divider"></span><button class="small" id="add" data-i="plus">添加字幕</button></div>
+  </div>
+  <div class="searchrow"><label class="search"><span data-i="search"></span><input type="search" placeholder="搜索原文或译文" id="search" autocomplete="off"></label><select id="filter" aria-label="筛选字幕"><option value="all">全部字幕</option><option value="issues">需检查</option><option value="missing">未翻译</option></select></div>
+  <div id="rows" aria-label="字幕编辑区"></div>
+  <div class="foot"><button class="small" data-i="cut" id="cut" title="在播放位置拆分，光标可指定文字分界">拆分</button><button class="small" data-i="merge" id="join">合并下条</button><button class="small" data-i="time" id="time">时间偏移</button><button class="icon right" data-i="trash" id="remove" title="删除当前字幕"></button></div>
+ </section>
+</main>
+<footer><span><i></i>本地工作台</span><span id="state">编辑仅保留在本页</span><button id="save" data-i="save">保存项目</button><button id="help" class="right" data-i="help">使用帮助</button></footer>
+<dialog id="dialog"><div class="toolbar"><h2 id="title"></h2><button id="cancel" class="icon right" data-i="close" title="关闭"></button></div><div id="body"></div><div id="error" role="alert"></div><div class="dialogfoot"><button id="dismiss">取消</button><button class="blue" id="apply">确定</button></div></dialog>
+<div id="toast" hidden role="status"></div>
+<div id="drop" hidden>松开以导入音视频、字幕或项目</div>
+</body></html>
