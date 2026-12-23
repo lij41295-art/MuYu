@@ -1,0 +1,61 @@
+{
+  "name": "山海之间",
+  "cues": [
+    {
+      "id": 1,
+      "start": 0,
+      "end": 3000,
+      "text": "往西走，直到海岸线出现。",
+      "translation": "Head west until the coastline comes into view."
+    },
+    {
+      "id": 2,
+      "start": 3000,
+      "end": 6000,
+      "text": "这里的黄昏，比想象中更长。",
+      "translation": "Dusk lingers longer here than I imagined."
+    },
+    {
+      "id": 3,
+      "start": 6000,
+      "end": 9000,
+      "text": "风从山谷吹向海面。",
+      "translation": "Wind sweeps down the valley to the sea."
+    },
+    {
+      "id": 4,
+      "start": 9000,
+      "end": 12000,
+      "text": "海鸟沿着潮水的方向飞去。",
+      "translation": "Seabirds follow the turning tide."
+    },
+    {
+      "id": 5,
+      "start": 12000,
+      "end": 15000,
+      "text": "最后一班渡船，刚刚离开码头。",
+      "translation": "The last ferry has just left the pier."
+    },
+    {
+      "id": 6,
+      "start": 15000,
+      "end": 18000,
+      "text": "远处的岛屿渐渐沉入暮色。",
+      "translation": "The distant islands fade into twilight."
+    },
+    {
+      "id": 7,
+      "start": 18000,
+      "end": 21000,
+      "text": "我们在岸边坐了一会儿。",
+      "translation": "We sit by the shore for a while."
+    },
+    {
+      "id": 8,
+      "start": 21000,
+      "end": 24000,
+      "text": "听着浪花一遍遍涌上沙滩。",
+      "translation": "We listen to the waves breaking on the sand."
+    }
+  ]
+}
