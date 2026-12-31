@@ -1,5 +1,6 @@
 """MuYu • Start the local, single-user subtitle workspace."""
 import argparse
+import base64
 import json
 import mimetypes
 import os
@@ -10,24 +11,27 @@ import shutil
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
-from threading import Lock, Thread
+from threading import Event, Lock, Thread
 import time
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
-from muyu import __version__, language, subtitles, transcribe
+from muyu import __version__, language, online, subtitles, transcribe, media, video, screenocr
 
 ROOT = Path(__file__).resolve().parent
 HOME = Path(sys.executable).parent if getattr(sys, "frozen", False) else ROOT
 WHISPER = Path(os.getenv("MUYU_WHISPER_DIR") or HOME / "tools" / "whisper").resolve()
 WORKERS = Lock()
 TASKS = {}
+CANCEL = {}
 NONCE = secrets.token_urlsafe(32)
 MB = 1024 * 1024
 MEDIA = {"wav", "mp3", "m4a", "mp4", "m4v", "mov", "mkv", "ogg", "flac", "webm", "aac", "opus", "avi", "wma"}
 FORMATS = {"srt", "vtt", "ass", "txt"}
 FILES = {"/": "web/index.html", "/app.js": "web/app.js", "/style.css": "web/style.css",
+         "/online.js": "web/online.js",
+         "/movie.js": "web/movie.js",
          "/logo.svg": "web/logo.svg", "/demo.mp4": "samples/demo.mp4",
          "/demo.json": "samples/demo.json"}
 FFMPEG = shutil.which("ffmpeg")
@@ -37,6 +41,13 @@ if FFMPEG and Path(FFMPEG).resolve().parent == Path.cwd().resolve():
         p for p in os.get_exec_path() if p and Path(p).resolve() != Path.cwd().resolve()))
 if FFMPEG:
     FFMPEG = Path(FFMPEG).resolve()
+FFPROBE = shutil.which("ffprobe", path=os.pathsep.join(
+    p for p in os.get_exec_path() if p and Path(p).resolve() != Path.cwd().resolve()))
+if FFPROBE:
+    FFPROBE = Path(FFPROBE).resolve()
+local_bin = HOME / "tools" / "ffmpeg"
+if (local_bin / "ffmpeg.exe").is_file() and (local_bin / "ffprobe.exe").is_file():
+    FFMPEG, FFPROBE = local_bin / "ffmpeg.exe", local_bin / "ffprobe.exe"
 
 
 def clean(cues):
@@ -69,18 +80,27 @@ def extract(media):
     return subtitles.parse_subtitles(p.stdout, "embedded.srt")
 
 
-def launch(action):
+def launch(action, *, cancellable=False, movie=False):
     if not WORKERS.acquire(blocking=False):
         raise ValueError("上一个任务还在运行，请稍候。")
     key = secrets.token_hex(16)
     job = dict(state="working", progress=1)
     TASKS[key] = job
+    stop = Event()
+    if cancellable:
+        CANCEL[key] = stop
 
     def run():
         def update(p):
             job["progress"] = max(job["progress"], min(int(p), 99))
         try:
-            result = clean(action(update))
+            raw = action(update, stop.is_set) if cancellable else action(update)
+            if stop.is_set():
+                raise ValueError("任务已停止。")
+            if movie:
+                job.update(download=raw, progress=100, state="done")
+                return
+            result = clean(raw)
             if not result:
                 raise ValueError("没有得到可用的字幕。请检查音轨及语言。")
             job.update(cues=result, progress=100, state="done")
@@ -89,6 +109,7 @@ def launch(action):
         except Exception:
             job.update(error="处理失败，请确认文件可读、工具齐全且格式受支持。", state="error")
         finally:
+            CANCEL.pop(key, None)
             job["expires"] = time.monotonic() + 600
             WORKERS.release()
 
@@ -126,6 +147,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         path = urlsplit(self.path).path
+        if self.valid_host() and re.fullmatch(r"/file/[0-9a-f]{48}", path):
+            return self.server.clips.stream(self, path[6:])
         if not self.valid_host() or path not in FILES:
             return self.send({"error": "找不到文件"}, status=404)
         data = (ROOT / FILES[path]).read_bytes()
@@ -154,8 +177,11 @@ class Handler(BaseHTTPRequestHandler):
             path = target.path
             params = parse_qs(target.query)
             size = int(self.headers.get("Content-Length", "-1"))
-            if size < 0 or size > (2048 if path == "/media" else 32) * MB:
+            if size < 0 or size > (2048 if path in ("/media", "/attach") else 32) * MB:
                 raise ValueError("文件过大。媒体上限为 2 GB，字幕与项目上限为 32 MB。")
+            if path == "/attach":
+                ext = params.get("ext", [""])[0].lower()
+                return self.send(self.server.clips.upload(ext, self.rfile, size))
             if path == "/media":
                 return self.send(self.media(size, params))
             raw = self.rfile.read(size)
@@ -166,8 +192,8 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(obj, dict):
                 raise ValueError("无效的请求格式。")
             self.send(self.dispatch(path, obj))
-        except (ValueError, UnicodeError, KeyError, TypeError) as exc:
-            self.send({"error": str(exc)[:300] if isinstance(exc, ValueError) else "输入格式错误"}, status=400)
+        except (ValueError, UnicodeError, KeyError, TypeError, RuntimeError) as exc:
+            self.send({"error": str(exc)[:300] if isinstance(exc, (ValueError, RuntimeError)) else "输入格式错误"}, status=400)
         except Exception:
             self.send({"error": "处理失败。请检查文件格式、磁盘空间或重新启动。"}, status=500)
 
@@ -203,10 +229,78 @@ class Handler(BaseHTTPRequestHandler):
     def dispatch(self, path, obj):
         if path == "/info":
             return dict(version=__version__, ffmpeg=bool(FFMPEG),
+                        movie=bool(FFMPEG and FFPROBE), ocr=bool(FFMPEG and screenocr.available()),
+                        picker=os.name == "nt", initial=self.server.clips.initial,
                         model=language.DEFAULT_MODEL, whisper=(WHISPER / "whisper-cli.exe").exists()
                         or (WHISPER / "whisper-cli").exists())
         if path == "/ping":
+            if obj.get("id"):
+                self.server.clips.get(obj["id"])
             return {"ok": True}
+        if path == "/pick":
+            selected = media.pick()
+            return self.server.clips.add(selected) if selected else {}
+        if path == "/cancel":
+            stop = CANCEL.get(obj.get("id"))
+            if stop:
+                stop.set()
+            return {"ok": bool(stop)}
+        if path == "/read-track":
+            clip = self.server.clips.get(obj.get("id"))
+            method, index = obj.get("method"), obj.get("index")
+            if method == "sidecar":
+                return launch(lambda _: clip.read_sidecar(index))
+            if not FFMPEG:
+                raise ValueError("未找到 FFmpeg，请安装后重启软件。")
+            if method == "track":
+                if type(index) is not int or index not in [s["index"] for s in clip.info["tracks"]]:
+                    raise ValueError("请选择视频中的文字字幕轨。")
+                return launch(lambda _: video.extract(clip.path, FFMPEG, index))
+            if method == "ocr":
+                if not screenocr.available():
+                    raise ValueError("未找到系统文字识别功能。可改用同名字幕文件或语音识别。")
+                top, bottom = obj.get("top"), obj.get("bottom")
+                if type(top) is not int or type(bottom) is not int or not 0 <= top < bottom <= 100 or bottom-top < 4:
+                    raise ValueError("请调整识别区域，至少覆盖画面高度的 4%。")
+                return launch(lambda cb, stop: screenocr.scan(clip.path, FFMPEG, clip.info,
+                              {"top": top, "bottom": bottom}, cb, stop), cancellable=True)
+            if method == "speech":
+                lang = obj.get("language", "auto")
+                if not isinstance(lang, str) or not re.fullmatch(r"(auto|[a-z]{2,3})", lang):
+                    raise ValueError("请选择语音语言。")
+                return launch(lambda cb: transcribe.transcribe(clip.path, FFMPEG, WHISPER, lang, cb))
+            raise ValueError("请先选择字幕来源。")
+        if path in ("/render", "/preview"):
+            clip = self.server.clips.get(obj.get("id"))
+            if not FFMPEG or not clip.info.get("width"):
+                raise ValueError("请先配置 FFmpeg 和 FFprobe，再导入视频。")
+            cues = clean(obj.get("cues"))
+            options = obj.get("options")
+            if (not isinstance(options, dict) or options.get("mode") not in ("burned", "both")
+                    or options.get("position") not in ("above", "below")
+                    or not all(type(options.get(k)) in (float, int) and a <= options[k] <= b
+                               for k, a, b in (("size", 2, 8), ("bottom", 1, 40)))):
+                raise ValueError("请检查字幕模式、字号和位置。")
+            if not any(row["translation"].strip() for row in cues):
+                raise ValueError("请先翻译字幕。")
+            if path == "/preview":
+                if len(cues) != 1:
+                    raise ValueError("请选择一条字幕预览。")
+                frame = video.preview(clip.path, FFMPEG, clip.info, cues[0], options)
+                return {"jpeg": base64.b64encode(frame).decode("ascii")}
+
+            def render(cb, stop):
+                temp = TemporaryDirectory(prefix="muyu-film-", ignore_cleanup_errors=True)
+                target = Path(temp.name) / "output.mp4"
+                try:
+                    video.render(clip.path, FFMPEG, clip.info, cues, options, target, cb, stop)
+                    if stop() or not target.is_file() or not target.stat().st_size:
+                        raise ValueError("已停止导出。" if stop() else "视频生成失败。")
+                    return self.server.clips.finished(target, temp, obj.get("name", "MuYu"))
+                except Exception:
+                    temp.cleanup()
+                    raise
+            return launch(render, cancellable=True, movie=True)
         if path == "/job":
             job = TASKS.get(obj.get("id"))
             if not job:
@@ -217,6 +311,20 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError("任务仍在处理，请等结束后再退出。")
             self.server.running = False
             return {"ok": True}
+        if path == "/online":
+            if obj.get("consent") is not True:
+                raise ValueError("请确认将原文发送给所选服务。")
+            if not WORKERS.acquire(blocking=False):
+                raise ValueError("上一个任务还在运行，请稍候。")
+            try:
+                result = online.translate(obj.get("service"), obj.get("texts"),
+                                          obj.get("source", "zh"), obj.get("target", "en"))
+                return {"translations": result}
+            except RuntimeError as exc:
+                # online.translate strips upstream request and response details.
+                raise ValueError(str(exc)) from None
+            finally:
+                WORKERS.release()
         cues = clean(obj.get("cues"))
         if path == "/lint":
             return {"issues": subtitles.lint(cues)}
@@ -242,6 +350,7 @@ def create_server(port=0):
     server.host = "127.0.0.1:" + str(server.server_port)
     server.timeout = .6
     server.running = True
+    server.clips = media.Storage(FFPROBE)
     server.last_seen = time.monotonic()
     return server
 
@@ -250,8 +359,11 @@ def main():
     cli = argparse.ArgumentParser(description="幕语 MuYu 字幕工作台")
     cli.add_argument("--port", type=int, default=0)
     cli.add_argument("--no-browser", action="store_true")
+    cli.add_argument("video", nargs="?", type=Path, help="打开视频并查找同名字幕")
     args = cli.parse_args()
     with create_server(args.port) as server:
+        if args.video:
+            server.clips.initial = server.clips.add(args.video)
         url = "http://" + server.host + "/"
         print("MuYu - " + url, flush=True)
         print("Keep this window open while using MuYu. Ctrl+C to quit.", flush=True)
@@ -261,6 +373,7 @@ def main():
             while server.running:
                 server.handle_request()
                 now = time.monotonic()
+                server.clips.expire()
                 for k, job in list(TASKS.items()):
                     if job.get("expires", now+1) < now:
                         TASKS.pop(k, None)
@@ -268,6 +381,10 @@ def main():
                     break
         except KeyboardInterrupt:
             pass
+        finally:
+            for stop in list(CANCEL.values()):
+                stop.set()
+            server.clips.expire(force=True)
 
 
 if __name__ == "__main__":
