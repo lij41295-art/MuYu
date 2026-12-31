@@ -98,10 +98,11 @@ function dialog(title, html, apply, action) {
     $('body').innerHTML = html;
     $('error').textContent = '';
     $('apply').hidden = !apply;
+    $('apply').disabled = false;
     $('dismiss').textContent = apply ? '取消' : '关闭';
     $('apply').textContent = apply || '';
     if (!dlg.open) dlg.showModal();
-    $('apply').onclick = async () => {
+    $('apply').onclick = async function submitDialog() {
         if (locked) return;
         locked = true;
         $('apply').disabled = true;
@@ -111,7 +112,7 @@ function dialog(title, html, apply, action) {
             error(e)
         } finally {
             locked = false;
-            $('apply').disabled = false
+            if ($('apply').onclick === submitDialog) $('apply').disabled = false
         }
     }
 }
@@ -125,7 +126,7 @@ dlg.oncancel = e => {
     if (locked) e.preventDefault()
 };
 dlg.onclose = () => {
-    $('body').replaceChildren()
+    if (!dlg.open) $('body').replaceChildren()
 };
 const pad = n => ('0' + n).slice(-2);
 
@@ -147,6 +148,8 @@ function snapshot() {
         cues: structuredClone(cues),
         idx,
         name,
+        sourceLang, targetLang,
+        movieLayout: {...movieLayout},
         sample
     }
 }
@@ -166,6 +169,9 @@ function restore(a, b) {
     idx = r.idx;
     name = r.name;
     sample = r.sample;
+    movieLayout = projectLayout(r.movieLayout);
+    setLanguagePair(r.sourceLang, r.targetLang);
+    resetTranslationChoice();
     changed(true);
     if (cues[idx]) seek(cues[idx].start)
 }
@@ -183,6 +189,7 @@ function heads() {
     for (let key of ['proof', 'translate', 'export', 'qa', 'time', 'save']) $(key).disabled = !cues.length;
     $('remove').disabled = $('cut').disabled = !cues[idx];
     $('join').disabled = !cues[idx + 1] || idx < 0;
+    updateMovieControls();
 }
 
 function changed(reset = false, edited = true) {
@@ -410,8 +417,7 @@ function updateSubs() {
     const i = cues.findIndex(q => q.start <= clock && q.end > clock),
         q = cues[i];
     if (playing() && i !== idx && i >= 0) select(i, false, true);
-    $('line1').textContent = q ? (mode === 'translation' && q.translation ? q.translation : q.text) : '';
-    $('line2').textContent = q && mode === 'bilingual' ? q.translation : '';
+    previewCaption(q);
 }
 
 function tick(t) {
@@ -614,7 +620,7 @@ on('save', () => {
     download(JSON.stringify({
         version: 1,
         name,
-        cues
+        cues, sourceLang, targetLang, layout: movieLayout
     }, null, 2), 'muyu.json', 'application/json');
     dirty = false;
     heads();
@@ -650,6 +656,7 @@ function setSource(url, label = '仅字幕预览') {
 }
 async function loadSample() {
     const d = await (await fetch('/demo.json')).json();
+    clearMovie();
     file = null;
     name = d.name;
     sample = true;
@@ -663,6 +670,7 @@ async function loadSample() {
 }
 
 function reset() {
+    clearMovie();
     file = null;
     sample = false;
     name = '新建项目';
@@ -674,46 +682,7 @@ function reset() {
     changed(true, false)
 }
 const ext = f => f.name.split('.').pop().toLowerCase();
-async function openFiles(files) {
-    if (!files.length || dlg.open) return;
-    let doc, media;
-    for (const f of files)
-        if (['srt', 'vtt', 'ass', 'ssa', 'json'].includes(ext(f))) doc = f;
-        else media = f;
-    if (dirty && (doc || sample) && !confirm('这将替换编辑中的字幕。未保存的更改会丢失，继续吗？')) return;
-    let parsed, title;
-    if (doc) {
-        if (doc.size > 32 * 1024 ** 2) throw Error('字幕文件超过 32 MB。');
-        if (ext(doc) === 'json') {
-            const obj = JSON.parse((await doc.text()).replace(/^\uFEFF/, ''));
-            parsed = (await post('project', {
-                cues: obj.cues
-            })).cues;
-            title = typeof obj.name === 'string' ? obj.name.slice(0, 160) : ''
-        } else parsed = (await post('parse?ext=' + ext(doc), doc)).cues;
-        if (!parsed.length) throw Error('此文件中没有字幕。')
-    }
-    if (sample) reset();
-    pause();
-    if (media) {
-        file = media;
-        setSource(URL.createObjectURL(media));
-        if (!cues.length) name = media.name.replace(/\.[^.]*$/, '')
-    }
-    if (parsed) {
-        cues = parsed;
-        idx = 0;
-        name = title || doc.name.replace(/\.[^.]*$/, '');
-        dirty = false;
-        historyBack = [];
-        historyNext = [];
-        seek(0);
-        setMode(cues.some(q => q.translation) ? 'bilingual' : 'original')
-    }
-    changed(true, dirty);
-    if (media && !doc && !cues.length) toast('已载入音视频，请点「语音识别」或导入已有字幕。')
-}
-on('openMedia', () => $('media').click());
+on('openMedia', chooseMovie);
 on('openSubs', () => $('subtitle').click());
 for (const id of ['media', 'subtitle']) $(id).onchange = e => {
     const files = Array.from(e.target.files);
@@ -805,6 +774,7 @@ async function runJob(send, kind) {
     }
 }
 on('recognize', () => {
+    if (activeClip && info.ffmpeg) return sourceDialog('speech');
     if (!file) {
         dialog('先导入音视频', '<p>请选一段带有人声的录音或视频。导入后点击「语音识别」，选择语言，再开始转录。</p><p class="note">内置示例为无声画面，已配好双语字幕。</p>', '导入音视频', () => {
             dlg.close();
@@ -819,21 +789,179 @@ on('recognize', () => {
         if (!info.whisper && op === 'recognize') throw Error('未找到离线语音引擎。请使用完整便携版，或参考 docs/whisper.md。');
         if (file.size > 2048 * 1024 ** 2) throw Error('请选择小于 2 GB 的音视频。');
         await runJob(async () => {
-            let f = info.ffmpeg ? file : await decodeWav(file);
+            let source = file;
+            if (!info.ffmpeg && !(source instanceof Blob)) {
+                const response = await fetch(src);
+                if (!response.ok) throw Error('请重新导入本地文件。');
+                if (Number(response.headers.get('Content-Length')) > 128 * 1024 ** 2)
+                    throw Error('文件超过 128 MB，请先运行 Get-FFmpeg.cmd 配置视频工具并重启。');
+                source = await response.blob()
+            }
+            const f = info.ffmpeg ? source : await decodeWav(source);
             return post('media?op=' + op + '&lang=' + lang + '&ext=' + (info.ffmpeg ? encodeURIComponent(ext(file)) : 'wav'), f)
         }, op)
     });
     $('method').onchange = () => $('langLabel').hidden = $('method').value === 'extract'
 });
 
+// Keep dialog preferences for this tab only. A new request always needs fresh consent.
+let translationProvider = 'libre', pendingPair = null;
+const languageLabels = OnlineTranslation.languages;
+const languageChoices = Object.entries(languageLabels)
+    .map(([code, label]) => '<option value="' + code + '">' + label + '</option>').join('');
+const directionFields = '<div style="display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:end;gap:10px">' +
+    '<label>原文语言<select id="sourceLanguage">' + languageChoices + '</select></label>' +
+    '<button type="button" id="swapLanguages" title="交换语言" aria-label="交换语言" style="margin-bottom:5px;padding:0 12px;height:42px">⇄</button>' +
+    '<label>翻译成<select id="target">' + languageChoices + '</select></label></div>';
+
+function resetTranslationChoice() {
+    pendingPair = null
+}
+
+function bindDirection(refresh) {
+    const source = $('sourceLanguage'), target = $('target');
+    const previous = pendingPair || {source: sourceLang, target: targetLang};
+    source.value = Object.hasOwn(languageLabels, previous.source) ? previous.source : 'zh';
+    target.value = Object.hasOwn(languageLabels, previous.target) && previous.target !== source.value ?
+        previous.target : (source.value === 'en' ? 'zh' : 'en');
+    const update = () => {
+        pendingPair = {source: source.value, target: target.value};
+        $('consent').checked = false;
+        $('error').textContent = '';
+        refresh()
+    };
+    source.onchange = () => {
+        if (source.value === target.value) target.value = pendingPair.source;
+        update()
+    };
+    target.onchange = () => {
+        if (target.value === source.value) source.value = pendingPair.target;
+        update()
+    };
+    on('swapLanguages', () => {
+        [source.value, target.value] = [target.value, source.value];
+        update()
+    });
+    update()
+}
+
+function directionLabel({source, target}) {
+    return languageLabels[source] + ' → ' + languageLabels[target]
+}
+
+function onlineDialog(service = translationProvider) {
+    if (service === 'openai') return ai('translate');
+    const myMemory = service === 'mymemory';
+    const label = myMemory ? 'MyMemory' : 'LibreTranslate · adminForge';
+    const privacy = myMemory ?
+        '匿名免费额度每天 5,000 字符。服务方会长期保存提交的文字，并可能与合作方共享。' +
+        ' <a href="https://mymemory.translated.net/terms-and-conditions" target="_blank" rel="noreferrer">服务条款</a>' :
+        '每批最多 12 段，繁忙时可能限流。' +
+        ' <a href="https://adminforge.de/nutzungsbestimmungen" target="_blank" rel="noreferrer">使用条款</a>' +
+        ' · <a href="https://adminforge.de/datenschutz" target="_blank" rel="noreferrer">隐私说明</a>';
+    const fields = '<label>翻译范围<select id="onlineScope">' +
+        '<option value="missing">仅未翻译的字幕</option>' +
+        '<option value="current">仅当前一条（第 ' + (idx + 1) + ' 条）</option>' +
+        '<option value="all">全部字幕</option></select></label>' +
+        '<p class="estimate" id="estimate" aria-live="polite"></p>' +
+        '<p class="note">只发送所选字幕的原文和翻译方向，保留原时间轴。请勿发送敏感内容。<br>' + privacy + '</p>' +
+        '<label><input type="checkbox" id="consent">同意将原文发送给 ' + label + '</label>';
+    let plan;
+    dialog('联网翻译', translationService + directionFields + fields, '开始翻译', async () => {
+        if (!plan.rows.length) throw Error('当前范围没有可翻译的字幕。');
+        if (!$('consent').checked) throw Error('请先确认发送范围并勾选同意。');
+        await translateOnline(service, label, plan)
+    });
+    bindTranslationService(service);
+    const refresh = () => {
+        const scope = $('onlineScope').value;
+        const {source, target} = pendingPair;
+        plan = OnlineTranslation.plan(cues, scope, idx, source, target);
+        $('consent').checked = false;
+        $('error').textContent = '';
+        const count = plan.rows.length;
+        let summary = directionLabel(plan) + '　' + count + ' 条 · 去重后约 ' + plan.characters + ' 字符';
+        if (!count) summary = scope === 'missing' ?
+            '没有待补译的' + languageLabels[source] + '字幕。请核对原文语言，或选「全部字幕」重新翻译。' :
+            '没有匹配的字幕，请核对原文语言和翻译范围。';
+        if (plan.overwritten) summary += '，将更新 ' + plan.overwritten + ' 条已有译文';
+        if (count && targetLang !== target && scope !== 'all' && cues.some(c => c.translation.trim()))
+            summary += '。如需整片更换语种，请选「全部字幕」。';
+        if (myMemory && plan.characters > 5000) summary += '。超过一天的匿名额度，可改选 LibreTranslate。';
+        $('estimate').textContent = summary;
+        $('apply').disabled = !count
+    };
+    $('onlineScope').onchange = refresh;
+    bindDirection(refresh)
+}
+
+async function translateOnline(service, label, plan) {
+    let stopping = false;
+    $('body').innerHTML = '<p id="status" role="status"></p><progress></progress>' +
+        '<p class="note">停止后将保留已完成的译文。请保持工作台开启。</p>' +
+        '<button id="stopTranslation">停止</button>';
+    $('error').textContent = '';
+    $('apply').hidden = true;
+    $('cancel').disabled = $('dismiss').disabled = true;
+    const bar = $('body').querySelector('progress');
+    bar.max = plan.texts.length;
+    const progress = done => {
+        bar.value = done;
+        $('status').textContent = (stopping ? '正在停止' : label + ' · ' + directionLabel(plan)) +
+            '　' + done + ' / ' + plan.texts.length + ' 段'
+    };
+    progress(0);
+    on('stopTranslation', () => {
+        stopping = true;
+        $('stopTranslation').disabled = true;
+        $('status').textContent = '正在停止，等待当前请求完成…'
+    });
+    try {
+        const {updates, failure} = await OnlineTranslation.run(plan, service,
+            data => post('online', data), () => stopping, progress);
+        if (updates.size) {
+            commit(cues.map((cue, index) => updates.has(index) ?
+                {...cue, translation: updates.get(index)} : cue));
+            setLanguagePair(plan.source, plan.target);
+            resetTranslationChoice();
+            setMode('bilingual')
+        }
+        const summary = '已翻译 ' + updates.size + ' / ' + plan.rows.length + ' 条字幕。';
+        if (failure || updates.size < plan.rows.length) {
+            $('body').innerHTML = '<p id="outcome"></p><p class="note">已完成的译文会保留。可先保存项目，稍后选择「仅未翻译的字幕」继续补译。</p>';
+            $('outcome').textContent = summary + '其余字幕未改动。';
+            $('dismiss').textContent = '关闭';
+            throw Error(failure || '已停止翻译。')
+        }
+        toast(summary + '请核对人名和数字。')
+    } finally {
+        $('cancel').disabled = $('dismiss').disabled = false
+    }
+}
+
+const translationService = '<label>翻译服务<select id="service">' +
+    '<option value="mymemory">MyMemory · 多语言（免密钥）</option>' +
+    '<option value="libre">LibreTranslate · adminForge（免密钥）</option>' +
+    '<option value="openai">OpenAI · 多语言（自备密钥，单独计费）</option></select></label>';
+
+function bindTranslationService(service) {
+    translationProvider = service;
+    $('service').value = service;
+    $('service').onchange = e => {
+        onlineDialog(e.target.value);
+        $('service').focus()
+    }
+}
+
 function ai(task) {
     const translate = task === 'translate';
-    const languages = translate ? '<label>目标语言<select id="target"><option>简体中文</option><option>英语</option><option>日语</option><option>繁体中文</option><option>韩语</option><option>法语</option><option>西班牙语</option><option>德语</option></select></label>' : '';
-    dialog(translate ? 'AI 翻译' : 'AI 校对', languages + '<label>OpenAI 模型<input id="model" autocomplete="off"></label><label>OpenAI API 密钥<input id="key" type="password" placeholder="仅用于本次请求" autocomplete="off"></label><p class="note">将分批发送 ' + cues.length + ' 条字幕的原文给 OpenAI，不发送音视频。API 单独计费。处理完成后' + (translate ? '覆盖当前译文。' : '更新原文，保留现有译文。') + '可撤销。</p><label><input type="checkbox" id="consent">同意发送字幕并使用我的 API 额度</label>', '开始处理', async () => {
+    const languages = translate ? translationService + directionFields : '';
+    dialog(translate ? '联网翻译' : 'AI 校对', languages + '<label>OpenAI 模型<input id="model" autocomplete="off"></label><label>OpenAI API 密钥<input id="key" type="password" placeholder="仅用于本次请求" autocomplete="off"></label><p class="note">将分批发送 ' + cues.length + ' 条字幕的原文给 OpenAI，不发送音视频。API 单独计费。处理完成后' + (translate ? '覆盖当前译文。' : '更新原文，保留现有译文。') + '可撤销。</p><label><input type="checkbox" id="consent">同意发送字幕并使用我的 API 额度</label>', '开始处理', async () => {
         if (!$('consent').checked) throw Error('请确认授权后再继续。');
         const key = $('key').value.trim();
         if (!key) throw Error('请先输入密钥。');
-        const target = $('target')?.value || '',
+        const pair = translate ? pendingPair : null;
+        const target = pair ? languageLabels[pair.target] : '',
             model = $('model').value.trim();
         if (!model) throw Error('请输入模型名。');
         $('key').value = '';
@@ -844,11 +972,19 @@ function ai(task) {
             model,
             key,
             consent: true
-        }), task)
+        }), task);
+        if (pair) {
+            setLanguagePair(pair.source, pair.target);
+            resetTranslationChoice()
+        }
     });
+    if (translate) {
+        bindTranslationService('openai');
+        bindDirection(() => {})
+    }
     $('model').value = info.model || ''
 }
-on('translate', () => ai('translate'));
+on('translate', () => onlineDialog());
 on('proof', () => ai('proofread'));
 
 function canLeave() {
@@ -882,7 +1018,7 @@ on('more', () => {
         }
     })
 });
-on('help', () => dialog('使用帮助', '<p><b>1　载入素材</b><br>导入音视频，在本机识别人声。也可以直接拖入 SRT、VTT、ASS、SSA 或已有项目。</p><p><b>2　对照修改</b><br>点击行号跳转，直接改时间和文字。空格播放，Ctrl+Z 撤销。拆分默认使用播放位置，若位于句首则取中点。</p><p><b>3　导出与保存</b><br>导出供播放器使用的字幕。继续编辑时，请保存 JSON 项目并另存音视频。</p><p class="note">字幕检查与语音识别在本地运行。AI 翻译与 AI 校对需要联网及自备 API 密钥。关闭页面前请保存项目。</p>'));
+on('help', () => dialog('使用帮助', '<p><b>1　导入视频</b><br>选择同名字幕或视频内的文字轨。只有画面上能看见文字时，选择「识别画面字幕」。也可直接拖入视频和字幕。</p><p><b>2　联网翻译</b><br>选择原文语言和目标语言，核对后确认发送。MyMemory 和 LibreTranslate 免密钥，OpenAI 翻译与校对需自备密钥。请勿发送敏感信息。</p><p><b>3　预览与导出</b><br>用「字幕位置」调节字号和上下顺序。原文已经印在画面上时只叠加译文。点「导出双语视频」生成 MP4，也可以单独导出字幕。</p><p class="note">快捷键　空格播放或暂停，Ctrl+Z 撤销，Ctrl+S 保存项目。项目不含视频。</p>'));
 window.addEventListener('keydown', e => {
     if (dlg.open || ['INPUT', 'SELECT', 'TEXTAREA'].includes(e.target.tagName)) return;
     if (e.code === 'Space' && e.target.tagName !== 'BUTTON') {
@@ -907,8 +1043,10 @@ window.addEventListener('beforeunload', e => {
         e.returnValue = ''
     }
 });
-const heartbeat = setInterval(() => post('ping').catch(() => toast('本地服务已断开，请先保存项目。')), 60000);
+const heartbeat = setInterval(() => post('ping', {id:activeClip?.id}).catch(() => toast('本地服务已断开，请先保存项目。')), 60000);
 (async () => {
     info = await post('info');
-    await loadSample()
+    initMovie();
+    if (info.initial) await openFiles([], info.initial);
+    else await loadSample()
 })();

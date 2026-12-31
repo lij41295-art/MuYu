@@ -4,6 +4,8 @@ __pycache__/
 .env
 .env.*
 tools/whisper/
+tools/ffmpeg/
+tools/muyu-download-*/
 dist/
 build/
 *.spec
