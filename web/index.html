@@ -1,13 +1,13 @@
 <!doctype html><html lang="zh-CN">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="token" content="__SESSION__">
-<title>幕语 MuYu · 字幕工作台</title><link rel="icon" href="/logo.svg"><link rel="stylesheet" href="/style.css"><script src="/app.js" defer></script></head>
+<title>幕语 MuYu · 双语字幕工作台</title><link rel="icon" href="/logo.svg"><link rel="stylesheet" href="/style.css"><script src="/online.js" defer></script><script src="/movie.js" defer></script><script src="/app.js" defer></script></head>
 <body>
 <header>
   <div class="brand"><img src="/logo.svg" alt="">幕语 <small>MuYu</small></div>
   <div class="project"><span id="name"></span><span class="badge" id="demo">示例</span><button class="icon" id="more" title="项目与帮助" data-i="more"></button></div>
-  <div class="right imports"><button data-i="movie" id="openMedia">导入音视频</button><button data-i="file" id="openSubs">导入字幕</button><button data-i="download" id="export" class="blue">导出字幕</button></div>
+  <div class="right imports"><button data-i="movie" id="openMedia" title="选择音视频并查找原字幕">导入视频</button><button data-i="file" id="openSubs">导入字幕</button><button id="export">导出字幕</button><button data-i="download" id="exportMovie" class="blue">导出双语视频</button></div>
 </header>
-<input type="file" id="media" hidden accept="video/*,audio/*,.mkv,.m4v,.flac,.opus,.avi"><input type="file" id="subtitle" hidden accept=".srt,.vtt,.ass,.ssa,.json">
+<input type="file" id="media" multiple hidden accept="video/*,audio/*,.mkv,.m4v,.flac,.opus,.avi,.srt,.vtt,.ass,.ssa,.json"><input type="file" id="subtitle" hidden accept=".srt,.vtt,.ass,.ssa,.json">
 <main>
  <section class="left">
  <div class="panel player">
@@ -25,8 +25,8 @@
   <div id="scrub"><canvas id="strip"></canvas><div id="needle"></div><input type="range" id="seek" min="0" max="24000" value="0" step="1" aria-label="定位播放时间"></div>
   <div id="scale"></div>
  </div>
- <div class="panel tools"><h2>字幕工具</h2>
-  <div class="actions"><button id="recognize" data-i="wave">语音识别</button><button id="translate" data-i="translate">AI 翻译</button><button id="proof" data-i="stars">AI 校对</button><button id="qa" data-i="check">字幕检查</button></div>
+ <div class="panel tools"><div class="toolhead"><h2>字幕工具</h2><span id="langPair" class="badge" hidden></span><button class="small right" id="readSource">读取原字幕</button><button class="small" id="layout">字幕位置</button></div>
+  <div class="actions"><button id="recognize" data-i="wave">语音识别</button><button id="translate" data-i="translate">联网翻译</button><button id="proof" data-i="stars">AI 校对</button><button id="qa" data-i="check">字幕检查</button></div>
  </div>
  </section>
  <section class="panel editor">

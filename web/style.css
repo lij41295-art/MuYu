@@ -737,6 +737,18 @@ dialog progress {
     accent-color: var(--blue)
 }
 
+dialog .estimate {
+    color: #284ac6;
+    font-size: 13px;
+    font-weight: 600
+}
+
+dialog a {
+    color: #284ac6;
+    white-space: nowrap;
+    text-underline-offset: 3px
+}
+
 .dialogfoot {
     justify-content: flex-end;
     margin-top: 23px
@@ -1025,4 +1037,131 @@ dialog progress {
     #sound {
         display: none
     }
+}
+
+.toolhead, .frameSelection {
+    display: flex;
+    align-items: center;
+    gap: 8px
+}
+.toolhead h2 {white-space: nowrap}
+.toolhead .badge {font-size: 12px; white-space: nowrap}
+.toolhead .small {min-height: 29px; font-size: 12px; color: #3f5391}
+.toolhead .right {margin-left: auto}
+.subs.movieCaptions {
+    display: flex;
+    margin: 0 auto;
+    background: none;
+    padding: 0;
+    text-shadow: 0 0 calc(5 * var(--halo)) #000, 0 var(--halo) calc(2 * var(--halo)) #000;
+    -webkit-text-stroke: var(--halo) #120c08c4;
+    paint-order: stroke fill;
+    font-weight: 500;
+    pointer-events: none
+}
+.movieCaptions #line1, .movieCaptions #line2 {
+    font-size: 1.08em;
+    white-space: normal;
+    line-height: 1.24
+}
+.movieCaptions #line2 {
+    font: 1em/1.24 Georgia, "Microsoft YaHei", serif;
+    color: #faf1db
+}
+dialog:has(.filmSettings) {width: 620px}
+dialog:has(#sourceKind) {width: 498px}
+dialog:has(.filmSettings) .toolbar, dialog:has(#sourceKind) .toolbar {height: 54px}
+dialog .fileSummary {
+    margin: 0 0 8px;
+    text-overflow: ellipsis;
+    overflow: hidden;
+    white-space: nowrap;
+    font-size: 13px
+}
+.scanFrame,.proofFrame {
+    position: relative;
+    border-radius: 10px;
+    overflow: hidden;
+    background: #101626;
+    margin: 0 auto;
+    width: 100%
+}
+.scanFrame video,.proofFrame img {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: contain
+}
+#scanBand {
+    position: absolute;
+    left: 0;
+    right: 0;
+    border: 1.5px solid #60fcd5;
+    background: #62fce515;
+    box-shadow: 0 0 0 250px #11193270;
+    pointer-events: none
+}
+dialog input[type=range] {
+    padding: 0;
+    accent-color: var(--blue);
+    height: 18px;
+    margin: 5px auto 0;
+    width: 100%;
+    cursor: pointer;
+    background: none
+}
+#inspectTime {display: block; margin: 4px auto 0}
+#inspectTime[hidden] {display: none}
+.pairFields,.dualSettings {
+    display: grid;
+    grid-template-columns: minmax(0,1fr) minmax(0,1fr);
+    gap: 15px
+}
+.dualSettings {grid-template-columns: 1.45fr 1fr}
+.proofFrame {height: clamp(142px,32vh,322px)}
+#proofMessage {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%,-50%);
+    color: white;
+    background: #151e36bc;
+    padding: 8px 12px;
+    border-radius: 6px;
+    text-align: center
+}
+.frameSelection {justify-content: space-between; margin-top: 8px; color: #596680; font-size: 13px}
+.frameSelection button {min-height: 28px}
+.sliders output {font-weight: 500; color: var(--blue); float: right}
+.movieNote {margin-top: 10px; font-size: 13px; color: #596680}
+dialog .saveFilm {
+    display: block;
+    text-align: center;
+    background: var(--blue);
+    color: white;
+    text-decoration: none;
+    padding: 12px 24px;
+    border-radius: 9px;
+    font-weight: 600;
+    margin-top: 18px
+}
+dialog .saveFilm:hover {background: #2449db}
+#completedName {overflow-wrap: anywhere}
+@media (max-width:1130px) {
+    #langPair {display: none}
+    .imports {gap: 6px}
+    .imports button {padding: 0 9px}
+}
+@media (max-width:650px) {
+    .imports {display: grid;grid-template-columns: 1fr 1fr}
+    .dualSettings {grid-template-columns: minmax(0,1fr);gap: 0}
+    .frameSelection {font-size: 11px}
+}
+@media (max-height:810px) {
+    dialog:has(#sourceKind) label,dialog:has(.filmSettings) label, dialog:has(#service) label {margin-top: 9px}
+    dialog .dialogfoot {margin-top: 14px}
+    dialog .note {padding: 9px 12px}
+    dialog #ocrSettings p {font-size: 12px; margin: 6px 0 0}
+    dialog .toolbar {height: 56px}
 }
